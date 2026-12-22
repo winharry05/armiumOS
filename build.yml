@@ -16,7 +16,14 @@ jobs:
       - name: Install Build Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-user-static debootstrap e2fsprogs gdisk squashfs-tools dosfstools
+          sudo apt-get install -y qemu-user-static debootstrap e2fsprogs gdisk squashfs-tools dosfstools musl-tools
+
+      - name: Build Rust PID 1 (init) for ARM64 & x86_64
+        run: |
+          mkdir -p src && cp main.rs src/main.rs
+          rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+          cargo build --release --target aarch64-unknown-linux-musl
+          cargo build --release --target x86_64-unknown-linux-musl
 
       - name: Create 1.2GB Disk Image
         run: |
@@ -66,7 +73,7 @@ jobs:
       - name: Build Super-Light x86_64 RootFS (Secondary Fallback)
         run: |
           sudo mkdir -p mnt/x86_64
-          sudo debootstrap --variant=minbase --arch=amd64 bookworm mnt/x86_64 http/deb.debian.org/debian/
+          sudo debootstrap --variant=minbase --arch=amd64 bookworm mnt/x86_64 http://deb.debian.org/debian/
 
           sudo chroot mnt/x86_64 /bin/bash -c "
             apt-get update
@@ -77,15 +84,18 @@ jobs:
             rm -rf /var/lib/apt/lists/* /tmp/*
           "
 
-      - name: Inject Custom Brand & Assets
+      - name: Inject Custom Brand, Assets & Rust PID 1
         run: |
+          sudo cp target/aarch64-unknown-linux-musl/release/init mnt/arm64/sbin/init
+          sudo cp target/x86_64-unknown-linux-musl/release/init mnt/x86_64/sbin/init
+
           for ARCH in arm64 x86_64; do
-            sudo mkdir -p mnt/$ARCH/root mnt/$ARCH/etc/xdg/weston mnt/$ARCH/usr/share/backgrounds mnt/$ARCH/etc/init.d
+            sudo chmod +x mnt/$ARCH/sbin/init
+            sudo mkdir -p mnt/$ARCH/root mnt/$ARCH/etc/xdg/weston mnt/$ARCH/usr/share/backgrounds
             sudo cp armiumos_av_guard.py mnt/$ARCH/root/ 2>/dev/null || true
             sudo cp weston.ini mnt/$ARCH/etc/xdg/weston/ 2>/dev/null || true
             sudo cp wallpaper.png mnt/$ARCH/usr/share/backgrounds/wallpaper.png 2>/dev/null || true
-            sudo cp S99armiumOS mnt/$ARCH/etc/init.d/ 2>/dev/null || true
-            sudo chmod +x mnt/$ARCH/etc/init.d/S99armiumOS mnt/$ARCH/root/armiumos_av_guard.py 2>/dev/null || true
+            sudo chmod +x mnt/$ARCH/root/armiumos_av_guard.py 2>/dev/null || true
           done
 
       - name: Configure Hybrid Bootloader
@@ -99,10 +109,10 @@ jobs:
           menuentry "armiumOS (Auto Hardware Detect)" {
               if [ "$grub_cpu" = "arm64" ]; then
                   echo "Booting armiumOS (Full ARM64 Mode)..."
-                  linux /boot/vmlinuz-arm64 root=/dev/sda2 subvol=arm64 rw quiet
+                  linux /boot/vmlinuz-arm64 root=/dev/sda2 subvol=arm64 rw quiet init=/sbin/init
               else
                   echo "Booting armiumOS Light (x86_64 Fallback Mode)..."
-                  linux /boot/vmlinuz-x86_64 root=/dev/sda2 subvol=x86_64 rw quiet
+                  linux /boot/vmlinuz-x86_64 root=/dev/sda2 subvol=x86_64 rw quiet init=/sbin/init
               fi
           }
           EOF
